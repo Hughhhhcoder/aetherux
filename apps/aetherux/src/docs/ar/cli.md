@@ -120,6 +120,7 @@ aether fit --input src/Card.tsx --golden mocks/card@2x.png --density 2 \
 ```bash
 aether logs -e                     # Errors and fatals only
 aether logs -f --source android    # Stream live Android client logs
+aether logs -f --epoch 3           # Only show logs from hot-reload epoch 3
 aether logs --format=ai            # Deduplicated prompt format for coding agents
 ```
 
