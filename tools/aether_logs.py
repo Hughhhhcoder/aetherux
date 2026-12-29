@@ -98,7 +98,14 @@ def query_logs(base_url: str, params: dict[str, str], format_mode: str) -> None:
     sys.exit(1)
 
 
-def follow_logs(base_url: str, min_level: str | None, tag_filter: str | None, source_filter: str | None, grep_filter: str | None) -> None:
+def follow_logs(
+    base_url: str,
+    min_level: str | None,
+    tag_filter: str | None,
+    source_filter: str | None,
+    grep_filter: str | None,
+    epoch: int | None = None,
+) -> None:
   url = f"{base_url}/_aether/api/dev/logs/stream"
   print(f"📡 [Aether Logs] Streaming runtime logs from {base_url} (Ctrl+C to stop)...")
 
@@ -127,6 +134,9 @@ def follow_logs(base_url: str, min_level: str | None, tag_filter: str | None, so
         try:
           entry = json.loads(data_str)
         except Exception:
+          continue
+
+        if epoch is not None and entry.get("reload_epoch") != epoch:
           continue
 
         level = entry.get("level", "INFO").upper()
@@ -293,6 +303,7 @@ def main() -> None:
         tag_filter=args.tag,
         source_filter=args.source,
         grep_filter=args.grep,
+        epoch=args.epoch,
     )
     return
 

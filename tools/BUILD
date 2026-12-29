@@ -214,6 +214,14 @@ py_test(
     type_checking = True,
 )
 
+py_test(
+    name = "aether_logs_test",
+    srcs = ["testing/aether_logs_test.py"],
+    data = ["aether_logs.py"],
+    main = "testing/aether_logs_test.py",
+    type_checking = True,
+)
+
 # Which files `check_dart_format.py` formats, and how.
 py_test(
     name = "check_dart_format_test",
