@@ -295,6 +295,9 @@ def main() -> None:
     return
 
   effective_level = "error" if args.errors else args.level
+  if effective_level == "all":
+    # Both the server and the stream filter expect a minimum severity.
+    effective_level = "debug"
 
   if args.follow:
     follow_logs(

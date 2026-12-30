@@ -29,6 +29,9 @@ tagging.
 
 *   `aether logs --follow` now respects `--epoch`, including epoch zero.
 
+*   `aether logs --level all` includes DEBUG entries in both buffered and
+    streaming output.
+
 ## [0.2.0] - 2026-12-28
 
 ### Changed

@@ -21,15 +21,17 @@ import os
 import runpy
 import sys
 import unittest
+import urllib.parse
 from unittest import mock
 
 _LOGS = os.path.join(os.path.dirname(os.path.dirname(__file__)), "aether_logs.py")
 
 
-class FollowLogsTest(unittest.TestCase):
+class LogsTest(unittest.TestCase):
 
   def _follow(self, *args):
     stream = io.BytesIO(
+        b'data: {"level":"DEBUG","message":"debug details"}\n\n'
         b'data: {"reload_epoch":0,"message":"first load"}\n\n'
         b'data: {"reload_epoch":1,"message":"after edit"}\n\n'
     )
@@ -39,6 +41,19 @@ class FollowLogsTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
           runpy.run_path(_LOGS, run_name="__main__")
     return output.getvalue()
+
+  def test_level_all_includes_debug_when_following(self):
+    self.assertIn("debug details", self._follow("--level", "all"))
+    self.assertNotIn("debug details", self._follow())
+    self.assertNotIn("debug details", self._follow("-l", "all", "-e"))
+
+  def test_level_all_queries_the_lowest_server_severity(self):
+    with mock.patch("urllib.request.urlopen") as request:
+      with mock.patch.object(sys, "argv", [_LOGS, "--level", "all"]):
+        with contextlib.redirect_stdout(io.StringIO()):
+          runpy.run_path(_LOGS, run_name="__main__")
+    query = urllib.parse.urlsplit(request.call_args.args[0]).query
+    self.assertEqual(urllib.parse.parse_qs(query)["level"], ["debug"])
 
   def test_follow_filters_by_reload_epoch(self):
     output = self._follow("--epoch", "1")
