@@ -83,12 +83,46 @@ function utf8Len(s: string): number {
   return n;
 }
 
-function stableSerialize(val: unknown, seen: unknown[]): string | undefined {
-  if (val === null) return 'null';
+// Canonical (sorted-key) JSON for location state, bounded *during* traversal.
+// `seen` is only a path stack, so a shared-reference DAG (not a cycle) is
+// re-serialized at every occurrence: ~22 nested `{a: o, b: o}` objects would
+// otherwise materialize >100 MB before the MAX_STATE_BYTES check in `update`
+// ever runs. Charging every emitted character against a shared budget makes
+// traversal abort with the same RangeError as soon as the output provably
+// exceeds the cap, so work and memory stay O(MAX_STATE_BYTES). The budget is
+// in UTF-16 code units; the caller's UTF-8 length check still applies.
+function stableSerialize(
+  val: unknown,
+  seen: unknown[],
+  budget: {remaining: number} = {remaining: MAX_STATE_BYTES},
+): string | undefined {
+  const spend = (n: number): void => {
+    budget.remaining -= n;
+    if (budget.remaining < 0) {
+      throw new RangeError(`Location state exceeds ${MAX_STATE_BYTES} bytes`);
+    }
+  };
+  if (val === null) {
+    spend(4);
+    return 'null';
+  }
   const t = typeof val;
-  if (t === 'boolean') return val ? 'true' : 'false';
-  if (t === 'number') return Number.isFinite(val as number) ? String(val) : 'null';
-  if (t === 'string') return JSON.stringify(val);
+  if (t === 'boolean') {
+    spend(val ? 4 : 5);
+    return val ? 'true' : 'false';
+  }
+  if (t === 'number') {
+    const s = Number.isFinite(val as number) ? String(val) : 'null';
+    spend(s.length);
+    return s;
+  }
+  if (t === 'string') {
+    // Escaped form is never shorter than the raw string plus quotes.
+    spend((val as string).length + 2);
+    const s = JSON.stringify(val);
+    spend(s.length - ((val as string).length + 2));
+    return s;
+  }
   if (t === 'bigint') throw new TypeError('Do not know how to serialize a BigInt');
   if (t !== 'object') return undefined;
   const obj = val as Record<string, unknown>;
@@ -98,24 +132,34 @@ function stableSerialize(val: unknown, seen: unknown[]): string | undefined {
   seen.push(val);
   try {
     if (typeof obj.toJSON === 'function') {
-      return stableSerialize((obj.toJSON as () => unknown)(), seen);
+      return stableSerialize((obj.toJSON as () => unknown)(), seen, budget);
     }
     if (Array.isArray(val)) {
-      return (
-        '[' +
-        val.map((item) => {
-          const s = stableSerialize(item, seen);
-          return s === undefined ? 'null' : s;
-        }).join(',') +
-        ']'
-      );
+      spend(2);
+      const parts: string[] = [];
+      for (let i = 0; i < val.length; i++) {
+        if (i > 0) spend(1);
+        const s = stableSerialize(val[i], seen, budget);
+        if (s === undefined) {
+          spend(4);
+          parts.push('null');
+        } else {
+          parts.push(s);
+        }
+      }
+      return '[' + parts.join(',') + ']';
     }
+    spend(2);
     const keys = Object.keys(obj).sort();
     const parts: string[] = [];
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
-      const s = stableSerialize(obj[k], seen);
-      if (s !== undefined) parts.push(JSON.stringify(k) + ':' + s);
+      const s = stableSerialize(obj[k], seen, budget);
+      if (s !== undefined) {
+        const key = JSON.stringify(k);
+        spend(key.length + 1 + (parts.length > 0 ? 1 : 0));
+        parts.push(key + ':' + s);
+      }
     }
     return '{' + parts.join(',') + '}';
   } finally {

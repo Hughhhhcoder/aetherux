@@ -433,21 +433,52 @@ function buildSandboxAetherContext(stateSnapshot) {
   const locStack = [locMakeBase(locSeedRoute)];
   let locIdx = 0;
   const locListeners = [];
-  const locStable = (v, seen) => {
-    if (v === null) return 'null';
+  // Bounded during traversal (see router_location.ts stableSerialize): a
+  // shared-reference DAG is re-serialized per occurrence, so charge every
+  // emitted character against the 256 KiB state cap and abort early instead
+  // of materializing an exponential string before the size check below.
+  const locStable = (v, seen, budget) => {
+    const b = budget || {remaining: 262144};
+    const spend = (n) => {
+      b.remaining -= n;
+      if (b.remaining < 0) throw new RangeError('Location payload exceeds maximum size');
+    };
+    if (v === null) { spend(4); return 'null'; }
     const t = typeof v;
-    if (t === 'boolean') return v ? 'true' : 'false';
-    if (t === 'number') return Number.isFinite(v) ? String(v) : 'null';
-    if (t === 'string') return JSON.stringify(v);
+    if (t === 'boolean') { spend(v ? 4 : 5); return v ? 'true' : 'false'; }
+    if (t === 'number') { const s = Number.isFinite(v) ? String(v) : 'null'; spend(s.length); return s; }
+    if (t === 'string') {
+      spend(v.length + 2);
+      const s = JSON.stringify(v);
+      spend(s.length - (v.length + 2));
+      return s;
+    }
     if (t === 'bigint') throw new TypeError('Do not know how to serialize a BigInt');
     if (t !== 'object') return undefined;
     if (seen.indexOf(v) >= 0) throw new TypeError('Converting circular structure to JSON');
     seen.push(v);
     try {
-      if (typeof v.toJSON === 'function') return locStable(v.toJSON(), seen);
-      return Array.isArray(v)
-        ? '[' + v.map((x) => { const s = locStable(x, seen); return s === undefined ? 'null' : s; }).join(',') + ']'
-        : '{' + Object.keys(v).sort().reduce((acc, k) => { const s = locStable(v[k], seen); if (s !== undefined) acc.push(JSON.stringify(k) + ':' + s); return acc; }, []).join(',') + '}';
+      if (typeof v.toJSON === 'function') return locStable(v.toJSON(), seen, b);
+      spend(2);
+      if (Array.isArray(v)) {
+        const parts = [];
+        for (let i = 0; i < v.length; i++) {
+          if (i > 0) spend(1);
+          const s = locStable(v[i], seen, b);
+          if (s === undefined) { spend(4); parts.push('null'); } else parts.push(s);
+        }
+        return '[' + parts.join(',') + ']';
+      }
+      const parts = [];
+      for (const k of Object.keys(v).sort()) {
+        const s = locStable(v[k], seen, b);
+        if (s !== undefined) {
+          const key = JSON.stringify(k);
+          spend(key.length + 1 + (parts.length > 0 ? 1 : 0));
+          parts.push(key + ':' + s);
+        }
+      }
+      return '{' + parts.join(',') + '}';
     } finally {
       seen.pop();
     }

@@ -299,4 +299,25 @@ describe('Same-route Aether.router location (Web)', () => {
 
     dispose();
   });
+
+  it('rejects shared-reference DAG state over the cap without materializing it, and accepts shared references under the cap', () => {
+    const win = makeFakeWindow('https://example.com/page');
+    const router: any = {back: () => {}, forward: () => {}};
+    const dispose = installRouterLocation(win, router);
+
+    // Shared references (a DAG, not a cycle) under the cap serialize normally.
+    const shared = {x: 'A'.repeat(16)};
+    router.pushLocation({state: {a: shared, b: shared}});
+    expect(router.location().state).toEqual({a: shared, b: shared});
+
+    // 31 tiny objects whose canonical form is ~2^30 leaves: must hit the
+    // 256 KiB cap during traversal (RangeError), not after materializing it.
+    let dag: any = {x: 'A'.repeat(16)};
+    for (let i = 0; i < 30; i++) dag = {a: dag, b: dag};
+    expect(() => router.pushLocation({state: dag})).toThrowError(RangeError);
+    // Rejected push leaves the current entry untouched.
+    expect(router.location().state).toEqual({a: shared, b: shared});
+
+    dispose();
+  });
 });
