@@ -468,6 +468,10 @@ fun applyResolvedRoute(
   viewportState.isTrusted = false
   viewportState.allowedRpc = emptyList()
   stateStore.setRouteTrusted(false)
+  // A resolved-route install can cross trust on the same store; the outgoing
+  // route's location stack/subscribers must not survive into the incoming route
+  // (a pop there would deliver the previous route's search/state/title).
+  RouterLocationRegistry.clear(stateStore)
   stateStore.resetRouteState()
   viewportState.restoreRouteTrust(
     AetherHostState.RouteTrust(route.isTrusted, route.allowedRpc, route.path)

@@ -1427,6 +1427,11 @@ public final class PrebuiltScreenLayout: @unchecked Sendable {
       viewportState.syncRepeaterWindow()
       leaveLifecycleScopes()
       appliedRoute = route
+      // Installing a layout for a (possibly different-trust) route on the same store
+      // must not keep the outgoing route's location stack/subscribers: a pop on the
+      // new route would deliver the previous route's search/state/title.
+      RouterLocationRegistry.shared.clear(for: stateStore)
+      RouterLocationRegistry.shared.seedRoute(route, for: stateStore)
       trust = trust.withRoute(route)
       RouteTrustRegistry.shared.register(trust, for: stateStore)
       do {
@@ -1720,6 +1725,11 @@ public final class PrebuiltScreenLayout: @unchecked Sendable {
       viewportState.syncRepeaterWindow()
       leaveLifecycleScopes()
       appliedRoute = route
+      // Installing a layout for a (possibly different-trust) route on the same store
+      // must not keep the outgoing route's location stack/subscribers: a pop on the
+      // new route would deliver the previous route's search/state/title.
+      RouterLocationRegistry.shared.clear(for: stateStore)
+      RouterLocationRegistry.shared.seedRoute(route, for: stateStore)
       trust = trust.withRoute(route)
       RouteTrustRegistry.shared.register(trust, for: stateStore)
       do {

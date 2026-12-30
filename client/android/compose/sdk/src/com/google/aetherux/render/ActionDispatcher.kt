@@ -2556,6 +2556,7 @@ private fun dispatchProtoCommand(
         val inPageTarget = inPageBackTarget(stateStore, history, steps, currentActive)
         if (inPageTarget != null) {
           Log.v { "Back within the page router" }
+          RouterLocationRegistry.resetStackForRoute(stateStore, inPageTarget)
           stateStore.setState("sys.active_route", inPageTarget)
           onStateChanged?.invoke()
           return
@@ -2577,6 +2578,7 @@ private fun dispatchProtoCommand(
         val steps = if (historyDelta >= 1) historyDelta else 1
         val forwardRoute = history.popForward(steps)
         if (!forwardRoute.isNullOrEmpty()) {
+          RouterLocationRegistry.resetStackForRoute(stateStore, forwardRoute)
           stateStore.setState("sys.active_route", forwardRoute)
           if (router != null) {
             scope.launch(jsDispatcher) {
@@ -2703,6 +2705,7 @@ private fun dispatchProtoCommand(
           }
 
           if (isKnownInPageRoute) {
+            RouterLocationRegistry.resetStackForRoute(stateStore, targetUrl)
             stateStore.setState("sys.active_route", targetUrl)
             onStateChanged?.invoke()
           } else {

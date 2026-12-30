@@ -567,7 +567,7 @@ function buildSandboxAetherContext(stateSnapshot) {
     pushLocation: (opts) => locUpdate(opts, false),
     replaceLocation: (opts) => locUpdate(opts, true),
     onLocationChange: (cb) => {
-      if (typeof cb !== 'function') return () => {};
+      if (typeof cb !== 'function' || locListeners.length >= 64) return () => {};
       const item = {fn: cb, active: true};
       locListeners.push(item);
       return () => { item.active = false; const i = locListeners.indexOf(item); if (i >= 0) locListeners.splice(i, 1); };

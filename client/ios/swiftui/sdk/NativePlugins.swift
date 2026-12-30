@@ -3255,6 +3255,7 @@ public final class RouterLocationRegistry: @unchecked Sendable {
   public static let didChangeNotification = Notification.Name("AetherRouterLocationDidChange")
 
   private static let maxStackDepth = 200
+  private static let maxSubscribers = 64
   private static let maxPathnameBytes = 16 * 1024
   private static let maxSearchBytes = 64 * 1024
   private static let maxHashBytes = 64 * 1024
@@ -3472,8 +3473,46 @@ public final class RouterLocationRegistry: @unchecked Sendable {
       entries.setObject(created, forKey: store)
       box = created
     }
-    box.subscribers[subscriptionId] = callback
+    // Bound script-reachable subscribers: locationSubscribe is allowed on untrusted
+    // routes, so without a cap a script can grow this map (and every pop's fan-out)
+    // without limit. Re-subscribing an existing id still replaces its callback.
+    if box.subscribers[subscriptionId] != nil || box.subscribers.count < Self.maxSubscribers {
+      box.subscribers[subscriptionId] = callback
+    }
     lock.unlock()
+  }
+
+  /// Drops the same-route location stack when an in-page `<Router>` switch moves
+  /// `sys.active_route` to `route`, and re-seeds from `route` on the next update.
+  /// Subscribers and the epoch are kept: this is the same layout and trust, and the
+  /// core JS mirror already resets its current entry and re-subscribes on an
+  /// active-route change. Without this, a pop on the new sub-route delivers the
+  /// previous sub-route's pathname/search/state/title to the new route's listener.
+  /// A switch to the already-active route is a no-op.
+  public func resetStackForRoute(_ route: String, for store: StateStore) {
+    guard !route.isEmpty, route != store.getState(key: "sys.active_route") else { return }
+    lock.lock()
+    let hadCanPop = (entries.object(forKey: store)?.stack.count ?? 0) > 1
+    let box: StoreBox
+    if let existing = entries.object(forKey: store) {
+      box = existing
+    } else {
+      box = StoreBox()
+      entries.setObject(box, forKey: store)
+    }
+    do {
+      box.stack.removeAll()
+      let (p, s, h) = Self.parseRoute(route)
+      box.stack.append(
+        RouterLocationEntry(
+          pathname: p, search: s, hash: h, stateJson: "null", hasTitle: false, title: "",
+          allowTitle: false))
+      box.onTitleChanged = nil
+      box.isTitleAllowedNow = { false }
+    }
+    lock.unlock()
+    store.setState(key: "_aether_loc_route", value: route)
+    if hadCanPop { Self.postDidChange() }
   }
 
   public func unsubscribe(for store: StateStore, subscriptionId: String) {

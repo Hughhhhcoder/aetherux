@@ -112,7 +112,11 @@ saved `document.title` values on `popstate`, and fall back to an in-memory stack
 on opaque origins (`SecurityError`). On untrusted routes and MCP App guests,
 the address bar and title are never mutated — history stays strictly in memory.
 Payloads are bounded (`256 KiB` serialized `state`, `64 KiB` `search` and
-`hash`, `4 KiB` `title`, `200` in-memory stack entries). On Android, iOS, and
+`hash`, `4 KiB` `title`, `200` in-memory stack entries, `64` location
+subscribers per route). Switching to another in-page `<Router>` sub-route, or
+installing a route under a different trust, drops the previous route's
+location stack, so a later pop never delivers its `search`/`state`/`title`.
+On Android, iOS, and
 Flutter, pushing activates the native back intercept and disengages it again
 when the stack returns to depth `1`.
 

@@ -1805,6 +1805,16 @@ void main() {
     expect(ctrl.title, isNot('Spoof'));
     expect(titles.contains('Spoof'), isFalse);
 
+    // In-page switch reset drops the previous sub-route's stack (no pop leak).
+    await ctrl.actionDispatcher.dispatchAction(
+      makeScript("Aether.router.pushLocation({ hash: '#y' });"),
+    );
+    expect(ctrl.actionDispatcher.canPopLocation.value, isTrue);
+    ctrl.actionDispatcher.resetLocationStackForRoute('/details');
+    expect(ctrl.actionDispatcher.locationStackDepth, 1);
+    expect(ctrl.actionDispatcher.canPopLocation.value, isFalse);
+    expect(ctrl.actionDispatcher.popLocation(), isFalse);
+
     // Multi-step historyDelta == -2 pops both location entries cleanly.
     final repCtrl = RuntimeController(isTrustedRoute: true);
     addTearDown(repCtrl.dispose);

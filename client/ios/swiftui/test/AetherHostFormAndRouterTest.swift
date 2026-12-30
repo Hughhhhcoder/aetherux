@@ -2557,5 +2557,30 @@ extension AetherHostTests {
       call: uCall,
       context: PluginCallContext(engine: engine, trust: uTrust, stateStore: store, namespace: "loc-u"))
     XCTAssertEqual(RouterLocationRegistry.shared.current(for: store)?.hasTitle, false)
+
+    // In-page switch reset drops the previous sub-route's stack (no pop leak into
+    // the new sub-route) and subscribers are capped.
+    let store2 = StateStore()
+    store2.setState(key: "sys.active_route", value: "/home")
+    let reg = RouterLocationRegistry.shared
+    _ = reg.update(
+      for: store2, seedRoute: "/home", initialTitle: "Home", search: "?a=1", hash: "",
+      stateJson: "{\"s\":\"prev\"}", hasTitle: true, title: "Prev", replace: false,
+      allowTitle: true)
+    XCTAssertEqual(reg.depth(for: store2), 2)
+    reg.resetStackForRoute("/details", for: store2)
+    XCTAssertEqual(reg.depth(for: store2), 1)
+    XCTAssertFalse(reg.pop(for: store2))
+    XCTAssertEqual(store2.getState(key: "_aether_loc_route"), "/details")
+    final class DeliveredBox: @unchecked Sendable { var count = 0 }
+    let delivered = DeliveredBox()
+    for i in 0..<200 {
+      reg.subscribe(for: store2, subscriptionId: "rloc_\(i)") { _ in delivered.count += 1 }
+    }
+    _ = reg.update(
+      for: store2, seedRoute: "/details", search: "?b=2", hash: "", stateJson: "null",
+      hasTitle: false, title: "", replace: false, allowTitle: false)
+    XCTAssertTrue(reg.pop(for: store2))
+    XCTAssertEqual(delivered.count, 64)
   }
 }

@@ -2513,6 +2513,7 @@ internal data class RouterLocationEntry(
  */
 internal object RouterLocationRegistry {
   private const val MAX_STACK_DEPTH = 200
+  private const val MAX_SUBSCRIBERS = 64
   private const val MAX_PATHNAME_BYTES = 16 * 1024
   private const val MAX_SEARCH_BYTES = 64 * 1024
   private const val MAX_HASH_BYTES = 64 * 1024
@@ -2714,8 +2715,41 @@ internal object RouterLocationRegistry {
     if (store.isClosed) return
     synchronized(lock) {
       val box = byStore.getOrPut(store) { StoreBox() }
-      box.subscribers[subscriptionId] = callback
+      // Bound script-reachable subscribers: locationSubscribe is allowed on untrusted
+      // routes, so without a cap a script can grow this map (and every pop's fan-out)
+      // without limit. Re-subscribing an existing id still replaces its callback.
+      if (subscriptionId in box.subscribers || box.subscribers.size < MAX_SUBSCRIBERS) {
+        box.subscribers[subscriptionId] = callback
+      }
     }
+  }
+
+  /**
+   * Drops the same-route location stack when an in-page `<Router>` switch moves
+   * `sys.active_route` to [route], and re-seeds from [route] on the next update.
+   * Subscribers and the epoch are kept: this is the same layout and trust, and the
+   * core JS mirror already resets its current entry and re-subscribes on an
+   * active-route change. Without this, a pop on the new sub-route delivers the
+   * previous sub-route's pathname/search/state/title to the new route's listener.
+   * A switch to the already-active route is a no-op.
+   */
+  fun resetStackForRoute(store: StateStore, route: String) {
+    if (store.isClosed || route.isEmpty() || route == store.getState("sys.active_route")) return
+    val observers: List<(Boolean) -> Unit>
+    synchronized(lock) {
+      val box = byStore.getOrPut(store) { StoreBox() }
+      run {
+        val hadCanPop = box.stack.size > 1
+        box.stack.clear()
+        val (p, s, h) = parseRoute(route)
+        box.stack.add(RouterLocationEntry(p, s, h, "null", false, "", false))
+        box.onTitleChanged = null
+        box.isTitleAllowedNow = { false }
+        observers = if (hadCanPop) box.canPopObservers.toList() else emptyList()
+      }
+    }
+    store.setState("_aether_loc_route", route)
+    for (obs in observers) obs(false)
   }
 
   fun unsubscribe(store: StateStore, subscriptionId: String) {

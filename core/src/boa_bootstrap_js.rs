@@ -203,6 +203,7 @@ const __aether_router_loc__ = Object.freeze((function() {
   const MAX_STATE = 262144;
   const MAX_TITLE = 4096;
   const MAX_STORES = 32;
+  const MAX_LISTENERS = 64;
   let seq = 0;
   const storeStates = Object.create(null);
   const storeOrder = [];
@@ -550,6 +551,12 @@ const __aether_router_loc__ = Object.freeze((function() {
     onLocationChange: function(cb) {
       if (typeof cb !== 'function') return function() {};
       const st = getStoreState(true);
+      // Bound script-reachable listeners, matching the native subscriber cap.
+      let activeListeners = 0;
+      for (let i = 0; i < st.listeners.length; i++) {
+        if (st.listeners[i].active) activeListeners++;
+      }
+      if (activeListeners >= MAX_LISTENERS) return function() {};
       const entry = { fn: cb, active: true };
       st.listeners.push(entry);
       try {

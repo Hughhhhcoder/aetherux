@@ -2524,6 +2524,27 @@ class AetherHostActionPolicyTest : AetherHostTestBase() {
         }
       ).isTrue()
 
+      // 4b. In-page switch reset drops the previous sub-route's stack (no pop leak
+      // into the new sub-route) and subscribers are capped.
+      val store2 = StateStore().apply { setRouteTrusted(true) }
+      try {
+        store2.setState("sys.active_route", "/home")
+        val reg = com.google.aetherux.render.RouterLocationRegistry
+        reg.update(store2, "/home", "Home", "?a=1", "", "{\"s\":\"prev\"}", true, "Prev", false, true)
+        assertThat(reg.depth(store2)).isEqualTo(2)
+        reg.resetStackForRoute(store2, "/details")
+        assertThat(reg.depth(store2)).isEqualTo(1)
+        assertThat(reg.pop(store2)).isFalse()
+        assertThat(store2.getState("_aether_loc_route")).isEqualTo("/details")
+        var delivered = 0
+        for (i in 0 until 200) reg.subscribe(store2, "rloc_$i") { delivered++ }
+        reg.update(store2, "/details", null, "?b=2", "", "null", false, "", false, false)
+        assertThat(reg.pop(store2)).isTrue()
+        assertThat(delivered).isEqualTo(64)
+      } finally {
+        store2.close()
+      }
+
       // 5. store.close() clears stack and notifies canPop observers false.
       for (c in afterClear.pluginCallsList) {
         com.google.aetherux.render.dispatchNativePluginCall(c, engine, vp, bgScope, stateStore = store)

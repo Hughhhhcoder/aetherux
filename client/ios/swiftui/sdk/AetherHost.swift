@@ -974,6 +974,9 @@ public struct AetherHost: View {
         VisibilityGroups.shared.removeCanvas(stateStore)
       }
       .onValueChange(of: currentTrust) { newTrust in
+        // A host-driven trust/route change on the same canvas drops the previous
+        // context's location stack and subscribers before the new trust registers.
+        RouterLocationRegistry.shared.clear(for: stateStore)
         RouteTrustRegistry.shared.register(newTrust, for: stateStore)
       }
       .onValueChange(of: ObjectIdentifier(viewportState)) { _ in

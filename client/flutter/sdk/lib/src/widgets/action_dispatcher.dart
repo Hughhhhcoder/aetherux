@@ -610,6 +610,7 @@ final class ActionDispatcher {
   final ValueNotifier<bool> canPopLocation = ValueNotifier<bool>(false);
 
   static const int _maxLocationStackDepth = 200;
+  static const int _maxLocationSubscribers = 64;
   static const int _maxLocationPathnameBytes = 16 * 1024;
   static const int _maxLocationSearchBytes = 64 * 1024;
   static const int _maxLocationHashBytes = 64 * 1024;
@@ -1724,6 +1725,7 @@ final class ActionDispatcher {
     // An in-page route a ROUTER on the current layout declared only moves
     // `sys.active_route`; the ROUTER re-renders that route in place.
     if (isKnownInPageRoute(stateStore, dest)) {
+      resetLocationStackForRoute(dest);
       stateStore.setString('sys.active_route', dest);
       return;
     }
@@ -4644,7 +4646,12 @@ final class ActionDispatcher {
             !stateStore.isDisposed &&
             subId.isNotEmpty &&
             call.callbackId.isNotEmpty) {
-          _locationSubscribers[subId] = call.callbackId;
+          // Bound script-reachable subscribers (locationSubscribe is allowed on
+          // untrusted routes); re-subscribing an existing id still replaces it.
+          if (_locationSubscribers.containsKey(subId) ||
+              _locationSubscribers.length < _maxLocationSubscribers) {
+            _locationSubscribers[subId] = call.callbackId;
+          }
         }
       case 28: // RouterLocationUnsubscribe
         final subId = call.locationSubscriptionId ?? '';
@@ -6244,6 +6251,37 @@ final class ActionDispatcher {
 
   /// Current depth of the per-route same-route location stack (for tests/hosts).
   int get locationStackDepth => _locationStack.length;
+
+  /// Drops the same-route location stack when an in-page `<Router>` switch moves
+  /// `sys.active_route` to [route], re-seeding from [route] on the next update.
+  /// Subscribers and the epoch are kept (same layout/trust; the core JS mirror
+  /// resets and re-subscribes on an active-route change). Without this, a pop on
+  /// the new sub-route delivers the previous sub-route's search/state/title.
+  /// A switch to the already-active route is a no-op.
+  void resetLocationStackForRoute(String route) {
+    if (_disposed || stateStore.isDisposed || route.isEmpty) {
+      return;
+    }
+    if (route == stateStore.getString('sys.active_route')) {
+      return;
+    }
+    _locationStack.clear();
+    final (pathname, search, hash) = _parseLocationRoute(route);
+    _locationStack.add(
+      _RouterLocationEntry(
+        pathname: pathname,
+        search: search,
+        hash: hash,
+        stateJson: 'null',
+        hasTitle: false,
+        title: '',
+      ),
+    );
+    stateStore.setStringQuiet('_aether_loc_route', route);
+    if (canPopLocation.value) {
+      canPopLocation.value = false;
+    }
+  }
 
   /// Clears the per-route same-route location stack and listeners on route change.
   void clearLocationStack() {

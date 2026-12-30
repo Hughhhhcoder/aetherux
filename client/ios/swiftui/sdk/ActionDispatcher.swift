@@ -836,6 +836,7 @@ public func handleProtoCommand(
           if let inPageTarget = inPageBackTarget(
             stateStore: stateStore, router: router, steps: steps, currentActive: currentActive)
           {
+            RouterLocationRegistry.shared.resetStackForRoute(inPageTarget, for: stateStore)
             stateStore.setState(key: "sys.active_route", value: inPageTarget)
           }
           return
@@ -845,6 +846,7 @@ public func handleProtoCommand(
             if router.forward(), let restored = router.currentRoute,
               isKnownInPageRoute(stateStore: stateStore, restored)
             {
+              RouterLocationRegistry.shared.resetStackForRoute(restored, for: stateStore)
               stateStore.setState(key: "sys.active_route", value: restored)
             }
           }
@@ -868,6 +870,7 @@ public func handleProtoCommand(
           } else {
             router.push(targetScreen)
           }
+          RouterLocationRegistry.shared.resetStackForRoute(targetScreen, for: stateStore)
           stateStore.setState(key: "sys.active_route", value: targetScreen)
           return
         }
@@ -901,6 +904,7 @@ public func handleProtoCommand(
           steps: steps,
           currentActive: currentActive
         ) {
+          RouterLocationRegistry.shared.resetStackForRoute(inPageTarget, for: stateStore)
           stateStore.setState(key: "sys.active_route", value: inPageTarget)
           return
         }
@@ -913,6 +917,7 @@ public func handleProtoCommand(
         for _ in 0..<Int(params.historyDelta) {
           if router.forward(), let restored = router.currentRoute {
             if isKnownInPageRoute(stateStore: stateStore, restored) {
+              RouterLocationRegistry.shared.resetStackForRoute(restored, for: stateStore)
               stateStore.setState(key: "sys.active_route", value: restored)
             } else {
               navigationListener?.onNavigate(
@@ -1024,6 +1029,7 @@ public func handleProtoCommand(
       // the host is never asked to fetch anything (Android AetherHost.kt). The write
       // itself reaches the canvas through `StateChangeDrain`, which invalidates the ROUTER scope.
       if inPageRoute {
+        RouterLocationRegistry.shared.resetStackForRoute(targetScreen, for: stateStore)
         stateStore.setState(key: "sys.active_route", value: targetScreen)
         return
       }
