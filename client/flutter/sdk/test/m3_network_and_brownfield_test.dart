@@ -2307,6 +2307,16 @@ void main() {
     final bigFile = reg.backingFile(ctrl.stateStore, hBig.blobId);
     expect(bigFile, isNotNull);
     expect(bigFile!.existsSync(), isTrue);
+    // Spill dir must be a unique createTemp directory, never the fixed
+    // systemTemp/aether_blobs name another local user could pre-plant as a
+    // symlink on Linux desktop.
+    final spillDirName = bigFile.parent.path.split(Platform.pathSeparator).last;
+    expect(spillDirName, isNot('aether_blobs'));
+    expect(spillDirName, startsWith('aether_blobs_'));
+    expect(
+      FileSystemEntity.typeSync(bigFile.parent.path, followLinks: false),
+      FileSystemEntityType.directory,
+    );
     expect(await reg.read(ctrl.stateStore, hBig.blobId), bigPayload);
     expect(reg.release(ctrl.stateStore, hBig.blobId), isTrue);
     expect(bigFile.existsSync(), isFalse);

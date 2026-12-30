@@ -197,7 +197,11 @@ final class _SubSegment {
 /// Session-scoped registry of opaque binary blobs keyed weakly by [StateStore].
 ///
 /// Blobs up to [tempFileThresholdBytes] (512 KiB) stay in memory; larger blobs
-/// spill to private temp files under `Directory.systemTemp/aether_blobs`. All
+/// spill to private temp files in a unique per-registry directory created by
+/// `Directory.systemTemp.createTempSync` (never a fixed name: on Linux
+/// desktop systemTemp is the shared /tmp, where another local user could
+/// pre-plant a fixed `aether_blobs` symlink and redirect or read spilled
+/// bytes). All
 /// entries and backing temp files are deleted on [release] and [releaseAll]
 /// (invoked from `ActionDispatcher.dispose`).
 final class AetherBlobRegistry {
@@ -261,6 +265,12 @@ final class AetherBlobRegistry {
   );
   final math.Random _rng = math.Random.secure();
 
+  /// Unique spill directory, created lazily by [_newTempFile]. Kept for the
+  /// registry lifetime (the registry is a singleton shared across stores, so
+  /// one store's releaseAll must not remove another store's backing files);
+  /// individual files are deleted on release/releaseAll as before.
+  Directory? _tempDir;
+
   _StoreBucket _bucketFor(StateStore store) =>
       _buckets[store] ??= _StoreBucket();
 
@@ -295,12 +305,13 @@ final class AetherBlobRegistry {
   }
 
   File _newTempFile(String blobId) {
-    final dir = Directory(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}aether_blobs',
+    // createTempSync picks an unguessable unique name atomically and makes
+    // the directory private (0700) on POSIX, so it cannot be pre-planted
+    // as a symlink by another local user the way a fixed
+    // `systemTemp/aether_blobs` path could on Linux desktop.
+    final dir = _tempDir ??= Directory.systemTemp.createTempSync(
+      'aether_blobs_',
     );
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
-    }
     return File('${dir.path}${Platform.pathSeparator}$blobId.bin');
   }
 
