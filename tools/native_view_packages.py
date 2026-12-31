@@ -674,33 +674,40 @@ def validate_manifest(manifest: Any, where: str = "manifest") -> list[str]:
       if key not in _PLATFORM_KEYS[platform]:
         errors.append(f"{where}: unknown field '{platform}.{key}'")
     if platform == "web":
-      if not isinstance(block.get("entry"), str) or not block.get("entry"):
+      entry = block.get("entry")
+      if not isinstance(entry, str) or not entry:
         errors.append(f"{where}: 'web.entry' is required")
+      elif not _is_valid_relative_subpath(entry):
+        errors.append(
+            f"{where}: 'web.entry' must be a relative path inside the package"
+        )
       if "host_functions" in block:
         whf = block["host_functions"]
-        if (
-            not isinstance(whf, str)
-            or not whf
-            or os.path.isabs(whf)
-            or whf.startswith(("/", "\\"))
-            or "\\" in whf
-            or ".." in whf.split("/")
-        ):
+        if not _is_valid_relative_subpath(whf):
           errors.append(
               f"{where}: 'web.host_functions' must be a relative path inside"
               " the package"
           )
+      if "assets" in block:
+        assets = block["assets"]
+        if not isinstance(assets, list) or not all(
+            _is_valid_relative_subpath(a) for a in assets
+        ):
+          errors.append(
+              f"{where}: 'web.assets' must be a list of relative paths or"
+              " globs inside the package"
+          )
       vendor = block.get("vendor", {})
       if not isinstance(vendor, dict) or not all(
-          isinstance(k, str)
+          _is_valid_relative_subpath(k)
           and isinstance(v, list)
           and v
           and all(isinstance(c, str) for c in v)
           for k, v in vendor.items()
       ):
         errors.append(
-            f"{where}: 'web.vendor' must map a staged path to a list of"
-            " candidate source paths"
+            f"{where}: 'web.vendor' must map a staged path inside the package"
+            " to a list of candidate source paths"
         )
       preload = block.get("preload", "auto")
       if preload not in ("auto", "eager", "never"):
@@ -1520,32 +1527,23 @@ def load_package(root: str, source: dict[str, Any]) -> Package:
   if web_hf:
     if not os.path.isfile(web_hf):
       raise PackageError(f"{pkg.name}: web host_functions not found: {web_hf}")
+  assets = pkg.web_assets()
   # First-party packages ship with this tool, and a build may link each of their
   # files to an unrelated directory (a content-addressed store), so where the
   # links lead says nothing about them. The manifest already rejects `..`.
-  if web_hf and "first_party" not in source:
+  if "first_party" not in source:
     real_root = os.path.realpath(root)
-    real_whf = os.path.realpath(web_hf)
-    allowed_roots = [real_root]
-    manifest_file = os.path.join(root, MANIFEST_NAME)
-    if os.path.islink(manifest_file):
-      # Bazel runfiles/sandbox trees create real directories with per-file
-      # symlinks pointing into the real package directory.
-      allowed_roots.append(os.path.dirname(os.path.realpath(manifest_file)))
-    confined = False
-    for cand_root in allowed_roots:
-      try:
-        if (
-            os.path.commonpath([cand_root, real_whf]) == cand_root
-            and real_whf != cand_root
-        ):
-          confined = True
-          break
-      except ValueError:
-        continue
-    if not confined:
-      raise PackageError(
-          f"{pkg.name}: web host_functions escapes package root: {web_hf}"
+    if entry:
+      _check_real_confinement(
+          pkg.name, root, real_root, source, implicit, entry, "web entry"
+      )
+    if web_hf:
+      _check_real_confinement(
+          pkg.name, root, real_root, source, implicit, web_hf, "web host_functions"
+      )
+    for asset in assets:
+      _check_real_confinement(
+          pkg.name, root, real_root, source, implicit, asset, "web asset"
       )
   if entry and entry.endswith((".html", ".htm")):
     with open(entry, encoding="utf-8", errors="replace") as f:
@@ -1885,6 +1883,70 @@ def filter_client_runtime_packages(
   return kept
 
 
+def _is_valid_relative_subpath(value: Any) -> bool:
+  """Returns whether `value` is a non-empty, slash-separated subpath inside a package."""
+  if (
+      not isinstance(value, str)
+      or not value
+      or os.path.isabs(value)
+      or value.startswith(("/", "\\"))
+      or "\\" in value
+      or re.match(r"^[A-Za-z]:", value)
+  ):
+    return False
+  parts = [p for p in value.split("/") if p]
+  if not parts or ".." in parts or parts[-1] == ".":
+    return False
+  norm = posixpath.normpath(value)
+  return norm not in ("", ".", "..") and not norm.startswith("../")
+
+
+def _check_real_confinement(
+    pkg_name: str,
+    root: str,
+    real_root: str,
+    source: dict[str, Any],
+    implicit: bool,
+    path: str,
+    label: str,
+) -> None:
+  real_path = os.path.realpath(path)
+  try:
+    if (
+        os.path.commonpath([real_root, real_path]) == real_root
+        and real_path != real_root
+    ):
+      return
+  except ValueError:
+    pass
+
+  # Bazel sandbox/runfiles trees for local ("path") packages create real
+  # directories with per-file symlinks mapping each file to its own relative
+  # path under the real package directory (including implicit legacy packages
+  # with no aether_native_view.json). Remote sources ("git"/"npm") and
+  # mismatched relative targets never qualify.
+  if "path" in source and os.path.islink(path):
+    abs_root = os.path.abspath(root)
+    rel = os.path.relpath(path, root)
+    if implicit:
+      pkg_leaf = os.path.basename(abs_root)
+      expected_suffix = os.path.join(pkg_leaf, rel) if pkg_leaf else rel
+      if (
+          os.path.abspath(os.path.dirname(path)) == abs_root
+          and real_path.endswith(os.sep + expected_suffix)
+      ):
+        return
+    else:
+      manifest_file = os.path.join(root, MANIFEST_NAME)
+      if os.path.islink(manifest_file):
+        real_manifest_dir = os.path.dirname(os.path.realpath(manifest_file))
+        expected = os.path.normpath(os.path.join(real_manifest_dir, rel))
+        if real_path == expected:
+          return
+
+  raise PackageError(f"{pkg_name}: {label} escapes package root: {path}")
+
+
 def _check_entry_keys(
     key: str, value: dict[str, Any], allowed: set[str]
 ) -> None:
@@ -1967,6 +2029,8 @@ def _resolve_entry(
         f"native_views['{key}']: only {FIRST_PARTY_SCOPE}* packages resolve"
         " from a bare version range; give a path, git or npm source"
     )
+  if not _NAME_RE.match(key):
+    raise PackageError(f"native_views['{key}']: invalid package name")
   folder = os.path.join(first_party_root, key[len(FIRST_PARTY_SCOPE) :])
   if not os.path.isfile(os.path.join(folder, MANIFEST_NAME)):
     raise PackageError(f"unknown first-party native view package '{key}'")
@@ -2147,11 +2211,22 @@ def _check_unique(packages: list[Package]) -> None:
 
 
 def _expand_globs(root: str, patterns: list[str]) -> list[str]:
+  abs_root = os.path.abspath(root)
   out: set[str] = set()
   for pattern in patterns:
-    for match in glob.glob(os.path.join(root, pattern), recursive=True):
-      if os.path.isfile(match):
-        out.add(os.path.abspath(match))
+    if not _is_valid_relative_subpath(pattern):
+      continue
+    for match in glob.glob(os.path.join(abs_root, pattern), recursive=True):
+      abs_match = os.path.abspath(match)
+      try:
+        confined = (
+            os.path.commonpath([abs_root, abs_match]) == abs_root
+            and abs_match != abs_root
+        )
+      except ValueError:
+        confined = False
+      if confined and os.path.isfile(abs_match):
+        out.add(abs_match)
   return sorted(out)
 
 
@@ -4095,8 +4170,21 @@ def stage_web(
           f"⚠️  [Native Views] {pkg.name}: no source found for vendored"
           f" '{rel}'; the web view will render its fallback"
       )
+    real_view_dist = os.path.abspath(view_dist_dir)
     for fsrc, rel in staged:
-      fdest = os.path.join(view_dist_dir, rel)
+      norm_rel = rel.replace(os.sep, "/")
+      if not _is_valid_relative_subpath(norm_rel):
+        raise PackageError(
+            f"{pkg.name}: staged web path escapes dist directory: {rel}"
+        )
+      fdest = os.path.abspath(os.path.join(real_view_dist, rel))
+      if (
+          os.path.commonpath([real_view_dist, fdest]) != real_view_dist
+          or fdest == real_view_dist
+      ):
+        raise PackageError(
+            f"{pkg.name}: staged web path escapes dist directory: {rel}"
+        )
       os.makedirs(os.path.dirname(fdest), exist_ok=True)
       if os.path.exists(fdest):
         os.chmod(fdest, 0o644)
