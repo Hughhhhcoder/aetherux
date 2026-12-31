@@ -463,8 +463,9 @@ def kotlin_app_functions(tools: list[dict[str, Any]]) -> str:
   ]
   for tool, method in zip(tools, methods):
     params = tool.get("parameters", [])
-    pnames = _unique(
-        [identifier(p["wireName"], _KOTLIN_KEYWORDS) for p in params]
+    # Allocate the local container last so parameter names stay stable.
+    *pnames, args_var = _unique(
+        [identifier(p["wireName"], _KOTLIN_KEYWORDS) for p in params] + ["args"]
     )
     out.append("  /**")
     out.append(f"   * {_comment(tool.get('description') or _title(tool))}")
@@ -491,7 +492,7 @@ def kotlin_app_functions(tools: list[dict[str, Any]]) -> str:
       out.append("  ): String {")
     else:
       out.append(f"  suspend fun {method}(): String {{")
-    out.append("    val args = JSONObject()")
+    out.append(f"    val {args_var} = JSONObject()")
     for p, pn in zip(params, pnames):
       key = _kotlin_str(p["wireName"])
       if p["type"] == "string_array":
@@ -501,12 +502,12 @@ def kotlin_app_functions(tools: list[dict[str, Any]]) -> str:
       else:
         value = pn
       if p.get("required"):
-        out.append(f"    args.put({key}, {value})")
+        out.append(f"    {args_var}.put({key}, {value})")
       else:
-        out.append(f"    if ({pn} != null) args.put({key}, {value})")
+        out.append(f"    if ({pn} != null) {args_var}.put({key}, {value})")
     out.append(
         f"    return invokeTool({_kotlin_str(tool['wireName'])},"
-        " args.toString())"
+        f" {args_var}.toString())"
     )
     out.append("  }")
     out.append("")
@@ -668,8 +669,9 @@ def swift_app_intents(tools: list[dict[str, Any]]) -> str:
   ]
   for tool, struct in zip(tools, structs):
     params = tool.get("parameters", [])
-    pnames = _unique(
-        [identifier(p["wireName"], _SWIFT_KEYWORDS) for p in params]
+    # Allocate the local container last so parameter names stay stable.
+    *pnames, args_var = _unique(
+        [identifier(p["wireName"], _SWIFT_KEYWORDS) for p in params] + ["args"]
     )
     desc = tool.get("description") or _title(tool)
     foreground = (
@@ -709,24 +711,25 @@ def swift_app_intents(tools: list[dict[str, Any]]) -> str:
     ]
     if tool.get("consequentialHint"):
       out.append("    try await requestConfirmation()")
-    out.append("    var args: [String: Any] = [:]")
+    out.append(f"    var {args_var}: [String: Any] = [:]")
     for p, pn in zip(params, pnames):
       key = _swift_str(p["wireName"])
       value = pn
       if p["type"] == "object":
         value = f"Intents.jsonObject({pn})"
       if p.get("required"):
-        out.append(f"    args[{key}] = {value}")
+        out.append(f"    {args_var}[{key}] = {value}")
       else:
         if p["type"] == "object":
           out.append(
-              f"    if let v = {pn} {{ args[{key}] = Intents.jsonObject(v) }}"
+              f"    if let v = {pn} {{ {args_var}[{key}] ="
+              " Intents.jsonObject(v) }"
           )
         else:
-          out.append(f"    if let v = {pn} {{ args[{key}] = v }}")
+          out.append(f"    if let v = {pn} {{ {args_var}[{key}] = v }}")
     out += [
         "    let result = try await Intents.shared.invoke(",
-        f"      tool: {_swift_str(tool['wireName'])}, arguments: args)",
+        f"      tool: {_swift_str(tool['wireName'])}, arguments: {args_var})",
         "    return .result(value: result)",
         "  }",
         "}",
