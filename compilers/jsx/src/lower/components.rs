@@ -143,6 +143,19 @@ pub(super) struct Helpers<'a> {
     /// entries on `Aether.helpers` must use live getter/setter accessors and
     /// whose assignments in handler payloads rewrite to `Aether.helpers.<name>`.
     pub(super) mutable_symbols: HashSet<(ModuleId, SymbolId)>,
+    /// The top-level statements that run when the script module loads
+    /// (`lower/top_level.rs`), by (module, span start).
+    pub(super) effects: HashSet<(ModuleId, u32)>,
+    /// Those of [`Self::effects`] that declare a `var` of their own.
+    pub(super) var_effects: HashSet<(ModuleId, u32)>,
+    /// The constants such statements change, which have no build-time value.
+    pub(super) load_time_values: HashMap<(ModuleId, SymbolId), top_level::LoadTimeValue<'a>>,
+    /// The state keys among them that a binding reads.
+    pub(super) load_time_reads: std::cell::RefCell<HashSet<String>>,
+    /// How many times a binding has read one of them.
+    pub(super) load_time_read_count: std::cell::Cell<u32>,
+    /// The imported modules whose such statements were taken.
+    pub(super) effect_modules: HashSet<ModuleId>,
     /// Claimed identifier names for imported modules referenced as whole
     /// namespace objects (`import * as ns` passed as a value or inspected via
     /// `Object.keys(ns)`).
@@ -954,6 +967,11 @@ impl<'a> Lowerer<'a> {
             .collect();
         let (route, names) = self.project_stripped_constants(&read_by_module, outside_words);
         helper_statements.splice(0..0, route);
+        if !self.helpers.effects.is_empty() {
+            // A constant a top-level statement reads may name another, so it
+            // goes back where it was written.
+            helper_statements.sort_by_key(|stmt| stmt.span().start);
+        }
         for name in names.into_iter().chain(self.helpers.module_values.iter().cloned()) {
             if !promoted_names.contains(&name) {
                 promoted_names.push(name);
