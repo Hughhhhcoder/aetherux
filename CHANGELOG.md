@@ -32,6 +32,9 @@ tagging.
 
 ### Fixed
 
+*   Generated Android AppFunctions and iOS App Intents now pass tool parameters
+    named `args` through to the tool without shadowing them.
+
 *   Styles that worked on mobile web but not on Android and iOS now lay out the
     same: `position: fixed` inside any container, percentage insets
     (`left: 50%`), an absolute child of a `Box` stretched between its insets

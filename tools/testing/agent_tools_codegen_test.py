@@ -236,6 +236,28 @@ class AgentToolsCodegenTest(unittest.TestCase):
     with open(kt_out, "r", encoding="utf-8") as f:
       self.assertEqual(f.read(), src)
 
+  def test_args_parameter_is_not_shadowed_by_the_argument_container(self):
+    tool = _tool(
+        "run",
+        params=[_param("args"), _param("args2", required=True)],
+    )
+    self._write("index.pb", _route(tool))
+    tools = codegen.write_agent_tools_manifest(self.dist)
+
+    kotlin = codegen.kotlin_app_functions(tools)
+    self.assertIn("    args: String? = null,", kotlin)
+    self.assertIn("val args3 = JSONObject()", kotlin)
+    self.assertIn('if (args != null) args3.put("args", args)', kotlin)
+    self.assertIn('args3.put("args2", args2)', kotlin)
+    self.assertIn('return invokeTool("run", args3.toString())', kotlin)
+
+    swift = codegen.swift_app_intents(tools)
+    self.assertIn("  var args: String?\n", swift)
+    self.assertIn("var args3: [String: Any] = [:]", swift)
+    self.assertIn('if let v = args { args3["args"] = v }', swift)
+    self.assertIn('args3["args2"] = args2', swift)
+    self.assertIn('tool: "run", arguments: args3)', swift)
+
   def test_swift_app_intents(self):
     pay = _tool("pay_invoice", title="Pay invoice", consequential=True)
     self._write("index.pb", _route(SEARCH, CLEAR, pay))
