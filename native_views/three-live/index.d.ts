@@ -55,6 +55,10 @@ export interface ThreeLiveProps {
   arModes?: string;
   arScale?: 'auto' | 'fixed' | string;
   arPlacement?: 'floor' | 'wall' | string;
+  /** Change this value to enter AR, or to leave it. Needs `ar` (Android, iOS). */
+  arKey?: number | string;
+  /** Whether to show the built-in View in AR button while `ar` is on (default `true`; Android, iOS). */
+  arButton?: boolean | string;
   /** Tone-mapping exposure scalar (e.g. `1.2`) or `"auto"` for adaptive eye exposure. */
   exposure?: number | 'auto' | string;
   /** Minimum linear exposure bound when `exposure="auto"` (default `0.35`). */
@@ -66,15 +70,15 @@ export interface ThreeLiveProps {
   environmentIntensity?: number | string;
   environmentImage?: string;
   skyboxImage?: string;
-  /** Directional shadow darkness (0-1). Reactive on Web under pinned `three-live` v2.0.1; native reactive updates await v2.1+. */
+  /** Directional shadow darkness (0-1). Web only so far. */
   shadowIntensity?: number | string;
-  /** Directional shadow softness (0-1). Reactive on Web under pinned `three-live` v2.0.1; native reactive updates await v2.1+. */
+  /** Directional shadow softness (0-1). Web only so far. */
   shadowSoftness?: number | string;
-  /** Short-range screen-space directional contact shadows (`three-live` v2.1+; no-op on pinned v2.0.1). */
+  /** Short-range screen-space directional contact shadows. */
   screenSpaceContactShadows?: 'off' | 'on' | 'auto' | string;
-  /** Maximum world-space raymarch distance in meters for screen-space contact shadows (`0.05`–`2.0`, default `0.3`, v2.1+). */
+  /** Maximum world-space raymarch distance in meters for screen-space contact shadows (`0.05`–`2.0`, default `0.3`). */
   screenSpaceContactShadowDistance?: number | string;
-  /** Darkening strength for screen-space contact shadows (`0.0`–`1.0`, default `0.55`, v2.1+). */
+  /** Darkening strength for screen-space contact shadows (`0.0`–`1.0`, default `0.55`). */
   screenSpaceContactShadowIntensity?: number | string;
   toneMapping?: 'neutral' | 'aces' | 'agx' | 'reinhard' | 'none' | string;
   /** Real-time multi-light depth shadow maps (web only; unset leaves the engine default). */
@@ -343,6 +347,8 @@ export interface ThreeLiveProps {
   }) => void;
   /** Fired when navigation mode changes (e.g. orbit, walkthrough, fly). */
   onNavigationChange?: (event: {mode: string; flying: boolean}) => void;
+  /** Fired as AR starts, finds a surface, places the model, and ends (Android, iOS). */
+  onArStatus?: (event: {status: 'searching' | 'ready' | 'placed' | 'off'}) => void;
   /** Fired when the active camera bookmark changes. */
   onBookmarkChange?: (event: {index: number; name: string; lensShift?: number}) => void;
   /** Fired when scene layer visibility or solo state changes (`layersJson` is JSON `LayerInfo[]`). */
