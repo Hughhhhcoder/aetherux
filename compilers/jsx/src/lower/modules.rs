@@ -34,6 +34,7 @@
 //! with that file's line index and source text behind its diagnostics; a
 //! tag it writes resolves there and nowhere else.
 
+use super::package_modules::is_package_component;
 use super::*;
 
 /// Index of a module in [`Lowerer::modules`]. The route is
@@ -164,8 +165,9 @@ pub(super) enum ModuleSource {
     /// A script module of the graph.
     Script(ModuleId),
     /// A local native view package directory or HTML template resolved on disk
-    /// inside `import_root`, exporting `component`.
-    NativeView(String),
+    /// inside `import_root`, exporting `component` and, when its manifest
+    /// has a `module`, what that file exports.
+    NativeView { component: String, module: Option<PathBuf> },
     /// A `.json` file inside the source root, not read yet.
     Json(PathBuf),
     /// An image inside the source root; never read.
@@ -1024,6 +1026,7 @@ impl<'a> Lowerer<'a> {
                                     imported: imported_name.to_string(),
                                     source: src_path_str.to_string(),
                                     reason: UnresolvedReason::Missing,
+                                    available: Vec::new(),
                                 })
                             }
                         }
@@ -1257,11 +1260,40 @@ impl<'a> Lowerer<'a> {
         }
         let module = match self.load_project_module(import_decl.span, src_path_str, importer)? {
             ModuleSource::Script(module) => module,
-            ModuleSource::NativeView(component) => {
+            ModuleSource::NativeView { component, module } => {
                 self.bind_local_native_view_imports(
                     import_decl,
                     src_path_str,
                     &component,
+                    importer,
+                );
+                let module = match module {
+                    Some(path) if self.imports_from_package_module(import_decl, &component) => {
+                        self.load_local_package_module(import_decl.span, src_path_str, &path)?
+                    }
+                    _ => None,
+                };
+                self.bind_package_module_imports(
+                    import_decl,
+                    src_path_str,
+                    &component,
+                    module,
+                    importer,
+                );
+                return Ok(());
+            }
+            ModuleSource::Shell if native_view_pkg_comp.is_some() => {
+                let component = native_view_pkg_comp.unwrap_or_default();
+                let module = if self.imports_from_package_module(import_decl, &component) {
+                    self.load_package_module(import_decl.span, src_path_str)?
+                } else {
+                    None
+                };
+                self.bind_package_module_imports(
+                    import_decl,
+                    src_path_str,
+                    &component,
+                    module,
                     importer,
                 );
                 return Ok(());
@@ -1281,7 +1313,19 @@ impl<'a> Lowerer<'a> {
             | ModuleSource::Image(_)
             | ModuleSource::Other(_) => return Ok(()),
         };
-        self.bind_module_imports(import_decl, src_path_str, module, importer);
+        self.bind_module_imports(import_decl, src_path_str, module, importer, None);
+        self.alias_imported_stylesheets(import_decl, module, importer);
+        Ok(())
+    }
+
+    /// Gives the style blocks `import_decl` takes from `module` their local
+    /// names in `importer`.
+    pub(super) fn alias_imported_stylesheets(
+        &mut self,
+        import_decl: &'a ImportDeclaration<'a>,
+        module: ModuleId,
+        importer: ModuleId,
+    ) {
         if let Some(specs) = &import_decl.specifiers {
             let source = module;
             for spec in specs {
@@ -1323,7 +1367,6 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
-        Ok(())
     }
 
     /// The source an image at `path` (lexically normalized, inside the
@@ -1400,6 +1443,7 @@ impl<'a> Lowerer<'a> {
                             imported: imported_name.to_string(),
                             source: source.to_string(),
                             reason: UnresolvedReason::Missing,
+                            available: Vec::new(),
                         })
                     };
                     self.graph.modules[importer.index()]
@@ -1437,7 +1481,12 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn probe_local_native_view_manifest(&self, requested: &Path) -> Option<String> {
+    /// The component a local package folder's manifest declares, and the path of
+    /// its `module` inside the folder.
+    fn probe_local_native_view_manifest(
+        &self,
+        requested: &Path,
+    ) -> Option<(String, Option<PathBuf>)> {
         if requested.extension().is_some() {
             return None;
         }
@@ -1460,12 +1509,13 @@ impl<'a> Lowerer<'a> {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
             })?;
+        let module = parsed.as_ref().and_then(|v| crate::resolver::local_module_path(requested, v));
         if let Some(manifest) = parsed {
             if manifest.get("name").is_some() {
                 aether_web_ssr::native_views::register_native_view_schema(&component, &manifest);
             }
         }
-        Some(component)
+        Some((component, module))
     }
 
     fn probe_implicit_local_native_view(&self, requested: &Path) -> Option<String> {
@@ -1512,8 +1562,8 @@ impl<'a> Lowerer<'a> {
         if is_image_specifier(src) {
             return Ok(ModuleSource::Image(normalize_lexically(&requested)));
         }
-        if let Some(component) = self.probe_local_native_view_manifest(&requested) {
-            return Ok(ModuleSource::NativeView(component));
+        if let Some((component, module)) = self.probe_local_native_view_manifest(&requested) {
+            return Ok(ModuleSource::NativeView { component, module });
         }
         let candidate = if requested.extension().is_none() {
             find_first_confined_candidate(&requested, &self.graph.import_root, |c| {
@@ -1535,7 +1585,7 @@ impl<'a> Lowerer<'a> {
                     if let Some(stem) =
                         candidate.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty())
                     {
-                        Ok(ModuleSource::NativeView(stem.to_owned()))
+                        Ok(ModuleSource::NativeView { component: stem.to_owned(), module: None })
                     } else {
                         Ok(ModuleSource::Other(candidate))
                     }
@@ -1558,7 +1608,7 @@ impl<'a> Lowerer<'a> {
             }
             Err(error) => {
                 if let Some(component) = self.probe_implicit_local_native_view(&requested) {
-                    return Ok(ModuleSource::NativeView(component));
+                    return Ok(ModuleSource::NativeView { component, module: None });
                 }
                 let candidates = confined_candidates(&requested, &self.graph.import_root);
                 self.report_module_not_found(span, src, &requested, &candidates, &error);
@@ -1591,40 +1641,24 @@ impl<'a> Lowerer<'a> {
                 }
                 return Ok(());
             }
-            ModuleSource::NativeView(component) => {
-                match names {
-                    ReexportNames::Named(specifiers) => {
-                        for specifier in specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                            let local = specifier.local.name().as_str();
-                            if local == "default" || local == component {
-                                let exported = specifier.exported.name().as_str();
-                                self.graph.modules[importer.index()]
-                                    .asset_reexports
-                                    .insert(exported, AssetExport::NativeView(component.clone()));
-                            } else {
-                                self.report_unsupported_asset_reexport(
-                                    specifier.span,
-                                    format!("'{src}' exports native view '{component}', so it has no export named '{local}'."),
-                                );
-                            }
-                        }
-                    }
-                    ReexportNames::Star => {
-                        let comp_str: &'a str = self.allocator.alloc_str(&component);
-                        self.graph.modules[importer.index()]
-                            .asset_reexports
-                            .insert(comp_str, AssetExport::NativeView(component));
-                    }
-                    ReexportNames::StarAs => self.report_unsupported_asset_reexport(
-                        span,
-                        format!("`export * as` from native view '{src}' is not supported."),
-                    ),
+            ModuleSource::NativeView { component, module } => {
+                let module = match module {
+                    Some(path) => self.load_local_package_module(span, src, &path)?,
+                    None => None,
+                };
+                self.reexport_package(span, src, &component, module, importer, names);
+                return Ok(());
+            }
+            ModuleSource::Shell => {
+                let component =
+                    aether_web_ssr::native_views::native_view_component_for_package(src);
+                if let Some(component) = component {
+                    let module = self.load_package_module(span, src)?;
+                    self.reexport_package(span, src, &component, module, importer, names);
                 }
                 return Ok(());
             }
-            ModuleSource::Shell | ModuleSource::FailedProject | ModuleSource::Unresolved => {
-                return Ok(())
-            }
+            ModuleSource::FailedProject | ModuleSource::Unresolved => return Ok(()),
             ModuleSource::Json(path) => AssetExport::Json(path),
             ModuleSource::Image(path) => {
                 AssetExport::Image(self.image_source_url(&path).unwrap_or_else(|| src.to_owned()))
@@ -1667,7 +1701,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// AE1087: a re-export an asset (or a non-script file) cannot satisfy.
-    fn report_unsupported_asset_reexport(&mut self, raw_span: Span, message: String) {
+    pub(super) fn report_unsupported_asset_reexport(&mut self, raw_span: Span, message: String) {
         let span = self.resolve_source_span(
             raw_span.start as usize,
             raw_span.end.saturating_sub(raw_span.start) as usize,
@@ -2319,13 +2353,16 @@ impl<'a> Lowerer<'a> {
     /// file's scope. A specifier that names no function export is remembered
     /// so that using it as a tag says why it is unknown, and every function
     /// the module declares is remembered so that a tag naming one from
-    /// outside the module says how to import it.
+    /// outside the module says how to import it. With `package_component`, the
+    /// module is a native view package's, and a specifier for that component
+    /// (or the default) is left as it is.
     pub(super) fn bind_module_imports(
         &mut self,
         import_decl: &'a ImportDeclaration<'a>,
         source: &'a str,
         module: ModuleId,
         importer: ModuleId,
+        package_component: Option<&str>,
     ) {
         let mut bound: Vec<(
             &'a str,
@@ -2362,6 +2399,9 @@ impl<'a> Lowerer<'a> {
                         continue;
                     }
                 };
+                if package_component.is_some_and(|c| is_package_component(imported, c)) {
+                    continue;
+                }
                 if let Some(asset) =
                     self.graph.modules[module.index()].asset_exports.get(imported).cloned()
                 {
@@ -2451,6 +2491,7 @@ impl<'a> Lowerer<'a> {
                         imported: imported.to_string(),
                         source: source.to_string(),
                         reason,
+                        available: Vec::new(),
                     }),
                 };
                 let target = target.or_else(|| {
