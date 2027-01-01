@@ -13,6 +13,7 @@
 # limitations under the License.
 
 load("//build_defs:android.bzl", "android_library", "android_local_test")
+load("//build_defs:apple.bzl", "ios_unit_test", "swift_library")
 load("//build_defs:cc.bzl", "cc_library")
 load("//build_defs:config.bzl", "project_path")
 load("//build_defs:python.bzl", "py_test")
@@ -245,6 +246,31 @@ aether_native_view(
     ],
     ios_srcs = ["lottie/ios/LottieView.swift"],
     package_dir = "lottie",
+)
+
+# `@aether/spatial-panel`: Contract 4 ("children": true) container native view
+# projecting Aether UI children into 3D space (WebXR, visionOS RealityView,
+# Android XR SceneCore) with automatic 2D progressive fallback.
+aether_native_view(
+    name = "spatial_panel",
+    android_deps = [
+        "//deps/java:androidx_compose_foundation",
+        "//deps/java:androidx_compose_foundation_layout",
+        "//deps/java:androidx_compose_runtime",
+        "//deps/java:androidx_compose_ui",
+        "//deps/java:androidx_compose_ui_graphics",
+        "//deps/java:androidx_compose_ui_text",
+        "//deps/java:androidx_compose_ui_unit",
+    ],
+    android_srcs = ["spatial-panel/android/SpatialPanelView.kt"],
+    ios_deps = [
+        "//client/core/ios:aether_client_core_swift_lib",
+        "//deps/apple:Combine",
+        "//deps/apple:Foundation",
+        "//deps/apple:SwiftUI",
+    ],
+    ios_srcs = ["spatial-panel/ios/SpatialPanelView.swift"],
+    package_dir = "spatial-panel",
 )
 
 # `@aether/maps` and `@aether/three-live`: Maps SDK on Android and Filament /
@@ -861,4 +887,117 @@ py_test(
     },
     main = "tests/d3_live_web_sandbox_test.py",
     type_checking = True,
+)
+
+# ---------------------------------------------------------------------------
+# SpatialPanel Verification Suites (Contract 4 container native view)
+# ---------------------------------------------------------------------------
+
+genrule(
+    name = "stage_spatial_panel_test_jni_libs",
+    testonly = True,
+    srcs = [
+        "//client/core/android:aether_client_core_shared",
+    ],
+    outs = [
+        "spatial_panel_test_jni/libaether_client_core_shared.so",
+    ],
+    cmd = """
+mkdir -p $(@D)/spatial_panel_test_jni
+cp $(execpath //client/core/android:aether_client_core_shared) $(execpath spatial_panel_test_jni/libaether_client_core_shared.so)
+""",
+)
+
+android_library(
+    name = "spatial_panel_test_lib",
+    testonly = True,
+    srcs = ["tests/SpatialPanelViewTest.kt"],
+    manifest = "tests/AndroidManifest.xml",
+    deps = [
+        ":spatial_panel_android",
+        "//client/android/compose:aether_client_android_sdk",
+        "//deps/java:androidx_compose_runtime",
+        "//deps/java:junit",
+        "//deps/java:robolectric",
+        "//deps/java:truth",
+    ],
+)
+
+android_local_test(
+    name = "spatial_panel_android_test",
+    size = "small",
+    data = [":stage_spatial_panel_test_jni_libs"],
+    env = {
+        "LD_LIBRARY_PATH": project_path("native_views/spatial_panel_test_jni"),
+    },
+    jvm_flags = [
+        "-Djava.library.path=" + project_path("native_views/spatial_panel_test_jni"),
+    ],
+    manifest = "tests/AndroidManifest.xml",
+    test_class = "com.google.aetherux.views.spatialpanel.SpatialPanelViewTest",
+    deps = [
+        ":spatial_panel_test_lib",
+        "//client/core/android:aether_client_core_shared_cc",
+    ],
+)
+
+py_test(
+    name = "spatial_panel_web_test",
+    size = "small",
+    srcs = ["tests/spatial_panel_web_test.py"],
+    data = [
+        "spatial-panel/aether_native_view.json",
+        "spatial-panel/index.d.ts",
+        "spatial-panel/web/spatial_panel.mjs",
+        "spatial-panel/web/web.html",
+    ],
+    env = {
+        "SPATIAL_PANEL_MANIFEST": "$(rootpath spatial-panel/aether_native_view.json)",
+        "SPATIAL_PANEL_DTS": "$(rootpath spatial-panel/index.d.ts)",
+        "SPATIAL_PANEL_MJS": "$(rootpath spatial-panel/web/spatial_panel.mjs)",
+        "SPATIAL_PANEL_WEB_HTML": "$(rootpath spatial-panel/web/web.html)",
+    },
+    main = "tests/spatial_panel_web_test.py",
+    type_checking = True,
+)
+
+swift_library(
+    name = "spatial_panel_ios_test_lib",
+    testonly = 1,
+    srcs = ["tests/SpatialPanelViewTest.swift"],
+    features = [
+        "-layering_check",
+        "-swift.layering_check",
+        "swift.enable_v6",
+        "swift.opt_uses_osize",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":spatial_panel_ios",
+        "//client/core/ios:aether_client_core_swift_lib",
+        "//client/ios/devtools:aether_devtools_swift_lib",
+        "//client/ios/swiftui:aether_client_ios_sdk_lib",
+        "//deps/apple:Combine",
+        "//deps/apple:Foundation",
+        "//deps/apple:SwiftProtobuf",
+        "//deps/apple:SwiftUI",
+        "//deps/apple:UIKit",
+        "//deps/apple:XCTest",
+        "//protocol:AetherProtocol",
+    ],
+)
+
+ios_unit_test(
+    name = "spatial_panel_ios_test",
+    env = {
+        "AETHER_BYPASS_VERSION_CHECK": "1",
+    },
+    minimum_os_version = "18.0",
+    requires_booted_simulator = True,
+    runner = "//deps/platform:ios_test_runner",
+    tags = [
+        "ios",
+        "resources:aether_ios_swiftui_suite:1",
+    ],
+    deps = [":spatial_panel_ios_test_lib"],
 )
