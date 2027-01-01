@@ -45,6 +45,9 @@ tagging.
 
 ### Fixed
 
+*   Android AppFunctions compile when an agent tool or parameter description
+    contains a wildcard such as `image/*` that starts a nested Kotlin comment.
+
 *   Third-party native view packages reject `web.entry` and `web.assets` paths
     or symlinks that escape the package directory. Bazel builds, which link each
     input file elsewhere, still accept an app's own views.
